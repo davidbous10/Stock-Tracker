@@ -432,7 +432,6 @@ app.post('/api/auth/login', async (req, res) => {
 
   const email = (req.body.email || '').trim().toLowerCase();
   const password = req.body.password || '';
-  const totpCode = req.body.totpCode || '';
 
   try {
     const { rows } = await pool.query('SELECT id, password_hash, name, totp_enabled, totp_secret FROM users WHERE email = $1', [email]);
@@ -446,32 +445,8 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
-    // Check 2FA if enabled - but skip on trusted devices
-    if (rows[0].totp_enabled && rows[0].totp_secret) {
-      const deviceToken = req.body.deviceToken || '';
-      // Check if this device is trusted (token matches user id hash)
-      const crypto = require('crypto');
-      const expectedToken = crypto.createHash('sha256').update('tt-' + rows[0].id + '-trusted').digest('hex').slice(0, 32);
-      const isTrusted = deviceToken === expectedToken;
-
-      if (!isTrusted) {
-        if (!totpCode) {
-          return res.json({ requires2FA: true });
-        }
-        const { authenticator } = require('otplib');
-        const valid = authenticator.check(totpCode, rows[0].totp_secret);
-        if (!valid) {
-          return res.status(401).json({ error: 'Invalid authentication code' });
-        }
-      }
-
-      // Return device token so client stores it for future logins
-      req.session.userId = rows[0].id;
-      req.session.userEmail = email;
-      req.session.userName = rows[0].name || null;
-      logActivity(rows[0].id, 'login');
-      return res.json({ email, name: rows[0].name || null, deviceToken: expectedToken });
-    }
+    // 2FA is NOT checked on login — only on sensitive actions
+    // (password change, 2FA disable) via requireTOTP middleware
 
     req.session.userId = rows[0].id;
     req.session.userEmail = email;
